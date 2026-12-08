@@ -440,7 +440,41 @@
         privacyStep,
       };
     }
+const SHEOWNS_WORKER_URL = "https://sheowns.aahanasb22.workers.dev";
 
+async function generateAiResponseAsync(question, history = []) {
+  const countryCode = (typeof state !== "undefined" && state.country) || "INDIA";
+  const countryLabel =
+    (typeof COUNTRIES !== "undefined" && COUNTRIES[countryCode]?.label) || countryCode;
+  const contextText =
+    typeof state !== "undefined" && state.answers
+      ? JSON.stringify(state.answers)
+      : "";
+
+  try {
+    const res = await fetch(SHEOWNS_WORKER_URL, {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        message: question,
+        country: countryLabel,
+        context: contextText,
+        history,
+      }),
+    });
+
+    const data = await res.json();
+    const reply = data?.reply || data?.response || data?.text || "";
+    if (res.ok && reply) {
+      return reply;
+    }
+  } catch (_) {
+    // Fall back to local rule engine if offline or Worker is unreachable
+  }
+
+  return generateAiResponse(question);
+}
+    
     /**
      * Upgraded Context-Aware Legal Literacy Engine
      */
