@@ -1651,7 +1651,7 @@ async function generateAiResponse(question) {
       }
     });
 
-    document.addEventListener('click', (e) => {
+    document.addEventListener('click', async (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const action = btn.getAttribute('data-action');
@@ -1757,10 +1757,19 @@ async function generateAiResponse(question) {
       } else if (action === 'quick-ask') {
         const prompt = btn.getAttribute('data-prompt') || '';
         if (prompt.trim()) {
-          state.chatMessages.push({ role: 'user', text: prompt.trim() });
-          state.chatMessages.push({ role: 'assistant', text: generateAiResponse(prompt.trim()) });
-          saveSession(state);
-          render();
+  const cleanPrompt = prompt.trim();
+  state.chatMessages.push({ role: 'user', text: cleanPrompt });
+  const loadingIdx = state.chatMessages.length;
+  state.chatMessages.push({ role: 'assistant', text: 'Thinking...' });
+  saveSession(state);
+  render();
+
+  const reply = await generateAiResponse(cleanPrompt);
+  state.chatMessages[loadingIdx] = { role: 'assistant', text: reply };
+  saveSession(state);
+  render();
+        }
+        
         }
       } else if (action === 'dismiss-banner') {
         bannerMessage = '';
@@ -1768,7 +1777,7 @@ async function generateAiResponse(question) {
       }
     });
 
-    document.addEventListener('submit', (e) => {
+    document.addEventListener('submit', async (e) => {
       if (!e.target) return;
 
       if (e.target.id === 'create-note-form') {
@@ -1828,10 +1837,18 @@ async function generateAiResponse(question) {
         const input = document.getElementById('chat-input');
         const text = input ? input.value.trim() : '';
         if (!text) return;
-        state.chatMessages.push({ role: 'user', text });
-        state.chatMessages.push({ role: 'assistant', text: generateAiResponse(text) });
-        saveSession(state);
-        render();
+        if (input) input.value = '';
+state.chatMessages.push({ role: 'user', text });
+const loadingIdx = state.chatMessages.length;
+state.chatMessages.push({ role: 'assistant', text: 'Thinking...' });
+saveSession(state);
+render();
+
+const reply = await generateAiResponse(text);
+state.chatMessages[loadingIdx] = { role: 'assistant', text: reply };
+saveSession(state);
+render();
+        
       }
     });
 
