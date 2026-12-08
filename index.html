@@ -444,7 +444,48 @@
     /**
      * Upgraded Context-Aware Legal Literacy Engine
      */
-    function generateAiResponse(question) {
+   
+   const WORKER_ENDPOINT = 'https://sheowns.aahanasb22.workers.dev';
+
+async function generateAiResponse(question) {
+  const raw = String(question || '').trim();
+  const countryCode = state.country || 'INDIA';
+  const countryLabel = (COUNTRIES[countryCode] || COUNTRIES.INDIA).label;
+  const summary = typeof buildSummary === 'function' ? buildSummary() : null;
+  const contextText = summary
+    ? `${summary.legalContext} ${summary.pressureStep} ${summary.privacyStep}`
+    : JSON.stringify(state.answers || {});
+
+  const recentHistory = Array.isArray(state.chatMessages)
+    ? state.chatMessages.slice(-6).map((m) => ({
+        role: m.role === 'assistant' ? 'model' : 'user',
+        text: m.text,
+      }))
+    : [];
+
+  try {
+    const res = await fetch(WORKER_ENDPOINT, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        message: raw,
+        country: countryLabel,
+        context: contextText,
+        history: recentHistory,
+      }),
+    });
+
+    const data = await res.json();
+    if (res.ok && data && typeof data.reply === 'string' && data.reply.trim()) {
+      return data.reply.trim();
+    }
+  } catch (err) {
+    // Fall back gracefully if offline or worker request fails
+  }
+
+  return localFallbackResponse(raw);
+}
+    function localFallbackResponse (question) {
       const raw = question.trim();
       const q = raw.toLowerCase();
       const countryCode = state.country || 'INDIA';
