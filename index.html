@@ -83,15 +83,15 @@
 
   <script>
     /**
-     * SheOwns Client-Side State & Knowledge Engine
-     * All data (questionnaire progress, private notes, optional PIN hash, chat history)
-     * remains strictly in the user's browser localStorage with zero login or external servers.
+     * SheOwns Client-Side State & Context-Aware Knowledge Engine
+     * Zero-login, zero-tracking: all notes, attachments, PIN hashes, and chat context stay in localStorage.
      */
     const STORAGE_KEYS = {
-      NOTES: 'sheowns_vault_notes_v2',
+      NOTES: 'sheowns_vault_notes_v3',
       PIN_HASH: 'sheowns_vault_pin_hash_v2',
       SESSION: 'sheowns_session_v2',
     };
+    const MAX_ATTACHMENT_BYTES = 1.5 * 1024 * 1024; // ~1.5 MB safe localStorage cap per file
 
     const COUNTRIES = {
       INDIA: {
@@ -211,10 +211,9 @@
         ],
       },
     ];
-
-    const QUICK_PROMPTS = [
+        const QUICK_PROMPTS = [
       'What does waiving my share or signing a release/relinquishment deed mean?',
-      'How do inheritance rights differ across India, Kenya, and Nigeria?',
+      'What are a daughter’s rights in parental or ancestral property?',
       'What documents or facts help when talking to NALSA, SEWA, FIDA, or KELIN?',
       'How can I protect my privacy if I share a phone with family?',
     ];
@@ -227,6 +226,9 @@
       'Questions to ask a free legal-aid clinic or women’s rights organization',
     ];
 
+    // Draft attachment state for the New Note form
+    let draftAttachment = null; // { name, type, size, dataUrl, isImage }
+
     function simpleHash(str) {
       let h = 2166136261;
       for (let i = 0; i < str.length; i += 1) {
@@ -234,6 +236,13 @@
         h = Math.imul(h, 16777619);
       }
       return (h >>> 0).toString(16);
+    }
+
+    function formatFileSize(bytes) {
+      if (!bytes && bytes !== 0) return '';
+      if (bytes < 1024) return `${bytes} B`;
+      if (bytes < 1024 * 1024) return `${(bytes / 1024).toFixed(1)} KB`;
+      return `${(bytes / (1024 * 1024)).toFixed(2)} MB`;
     }
 
     function loadNotes() {
@@ -249,8 +258,9 @@
     function saveNotes(list) {
       try {
         localStorage.setItem(STORAGE_KEYS.NOTES, JSON.stringify(list));
+        return true;
       } catch (e) {
-        // Ignore storage errors
+        return false;
       }
     }
 
@@ -269,25 +279,24 @@
         } else {
           localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
         }
-      } catch (e) {
-        // Ignore storage errors
-      }
+      } catch (e) {}
     }
 
     function loadSession() {
       try {
         const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
         if (raw) {
-          return JSON.parse(raw);
+          const parsed = JSON.parse(raw);
+          if (!parsed.lastTopic) parsed.lastTopic = 'general';
+          return parsed;
         }
-      } catch (e) {
-        // Fallback default
-      }
+      } catch (e) {}
       return {
-        view: 'home', // 'home' | 'questionnaire' | 'notes' | 'help'
+        view: 'home',
         country: 'INDIA',
         stepIndex: 0,
         showSummary: false,
+        lastTopic: 'general',
         answers: {
           personalLaw: 'Hindu / Sikh / Jain / Buddhist',
           familySituation: '',
@@ -298,7 +307,7 @@
         chatMessages: [
           {
             role: 'assistant',
-            text: 'Welcome to SheOwns Legal Literacy Chat. I can explain inheritance and property terms in plain language across India, Kenya, and Nigeria, and help you prepare questions for free legal aid.\n\nEducational legal literacy only: This is general information to help you understand concepts and prepare questions—not formal legal advice, a legal opinion, or representation by a lawyer.',
+            text: 'Welcome to SheOwns Legal Literacy Chat. Ask me about daughter rights, marriage/widow property, wills, land records, release deeds, or free legal aid in India, Kenya, or Nigeria.\n\nEducational legal literacy only: General information to help you understand concepts and prepare questions—not formal legal advice.',
           },
         ],
       };
@@ -313,13 +322,12 @@
             country: s.country,
             stepIndex: s.stepIndex,
             showSummary: s.showSummary,
+            lastTopic: s.lastTopic || 'general',
             answers: s.answers,
             chatMessages: s.chatMessages.slice(-24),
           })
         );
-      } catch (e) {
-        // Ignore storage errors
-      }
+      } catch (e) {}
     }
 
     let state = loadSession();
@@ -341,6 +349,7 @@
         }, 4200);
       }
     }
+
     function navigate(view) {
       state.view = view;
       mobileMenuOpen = false;
@@ -360,38 +369,69 @@
       }
     }
 
+    /**
+     * Tailored summary generator combining Country + Personal Law + Family Situation
+     * + Property Type + Pressure/Dispute + Device Safety so each combination gives
+     * distinct, relevant guidance.
+     */
     function buildSummary() {
       const c = COUNTRIES[state.country] || COUNTRIES.INDIA;
-      const a = state.answers;
+      const a = state.answers || {};
 
+      // 1. Law & family situation context
       let legalContext = '';
       if (state.country === 'INDIA') {
         if (a.personalLaw === 'Hindu / Sikh / Jain / Buddhist') {
-          legalContext = 'In India, under Hindu succession law (including the 2005 amendment), daughters have equal coparcenary rights in ancestral property alongside sons, subject to specific facts, self-acquired vs. ancestral distinctions, and local land/revenue records.';
+          legalContext = 'Under the Hindu Succession (Amendment) Act, 2005 (covering Hindus, Sikhs, Jains, and Buddhists in India), daughters are coparceners by birth with equal rights in ancestral property alongside sons, and equal shares in intestate self-acquired property.';
         } else if (a.personalLaw === 'Muslim') {
-          legalContext = 'In India, inheritance matters under Muslim personal law follow specific shares and principles depending on property nature, wills, and applicable provisions.';
+          legalContext = 'Under Muslim personal law in India, inheritance shares follow fixed Quranic/personal-law rules rather than equal shares, with limits on testamentary disposition (generally up to one-third without heir consent) depending on the specific school/facts.';
         } else if (a.personalLaw === 'Christian') {
-          legalContext = 'In India, Christian succession is generally governed by the Indian Succession Act, with rules for spouses, children, and whether a will exists.';
+          legalContext = 'Under the Indian Succession Act, Christian succession sets specific rules for spouses and children when there is no will, while a valid will directs how self-acquired assets are distributed.';
         } else if (a.personalLaw === 'Parsi') {
-          legalContext = 'In India, Parsi inheritance is governed by specific provisions of the Indian Succession Act.';
+          legalContext = 'Under Parsi intestate succession rules in the Indian Succession Act, property is divided according to specific statutory shares among surviving spouses, children, and parents.';
         } else {
-          legalContext = 'Because personal, customary, or statutory rules can vary, a free legal-aid clinic (such as NALSA / DLSA) or women’s collective (such as SEWA) can help clarify which framework applies.';
+          legalContext = 'Because personal, customary, or statutory rules vary across families and regions in India, a free legal-aid clinic (NALSA / DLSA) or women’s group (SEWA) can help pinpoint which rules apply to your facts.';
         }
       } else if (state.country === 'KENYA') {
-        legalContext = 'In Kenya, constitutional equality principles, the Law of Succession Act, and land registration laws shape how spouses, children, and family land are treated—with organizations like FIDA Kenya and KELIN offering guidance.';
+        legalContext = 'In Kenya, constitutional equality, the Law of Succession Act, and the Matrimonial Property Act 2013 protect daughters, spouses, and widows against unfair disinheritance or unconsented transfers—supported by FIDA Kenya and KELIN.';
       } else {
-        legalContext = 'In Nigeria, statutory laws, marriage acts, and customary or Islamic rules can interact around family land and inheritance depending on state, marriage type, and property history—with groups like FIDA Nigeria and WELA supporting women.';
+        legalContext = 'In Nigeria, statutory marriage/succession laws, Islamic law, and customary law can all be relevant depending on marriage type, state, and property history—with courts rejecting discriminatory customary disinheritance, and groups like FIDA Nigeria and WELA offering support.';
       }
 
-      const pressureStep =
-        (a.pressureOrDispute || '').includes('pressured') || (a.pressureOrDispute || '').includes('dispute') || (a.pressureOrDispute || '').includes('excluded')
-          ? 'Take your time before signing any relinquishment deed, release paper, waiver, or family agreement. Ask for copies to read calmly and speak with an independent legal-aid advisor first.'
-          : 'Keeping calm notes of what you observe and gathering basic context early can help you feel prepared.';
+      // Add role-specific detail
+      if ((a.familySituation || '').includes('Daughter')) {
+        legalContext += ' As a daughter checking parental or ancestral property, verify both whether the land is ancestral vs. self-acquired and whether any mutation or transfer has already been recorded.';
+      } else if ((a.familySituation || '').includes('Widow')) {
+        legalContext += ' As a widow, focus on protecting your residence, gathering marriage and death/title records, and resisting any rush to sign away family property rights.';
+      } else if ((a.familySituation || '').includes('Married')) {
+        legalContext += ' For a married woman, check how ownership titles, loans, and household contributions are documented and whether spousal consent is required for transactions.';
+      } else if ((a.familySituation || '').includes('Separated')) {
+        legalContext += ' During separation or divorce, keep clear copies of ownership papers, shared household details, and maintenance/property records before signing any settlement.';
+      }
 
+      // 2. Property & pressure guidance
+      let propertyNote = '';
+      if ((a.propertyType || '').includes('Agricultural')) {
+        propertyNote = 'Agricultural or rural land often involves local revenue/land registries, survey/plot numbers, and cultivation/mutation records—check official records before relying on verbal family statements. ';
+      } else if ((a.propertyType || '').includes('Family home')) {
+        propertyNote = 'For a family home or residential plot, check municipal/title records, property tax receipts, and who is listed as registered owner or co-owner. ';
+      } else if ((a.propertyType || '').includes('Shared')) {
+        propertyNote = 'With shared or multiple parcels, list each plot or survey number separately so you know which parcel is ancestral, jointly held, or individually titled. ';
+      }
+            const pressureStep =
+        (a.pressureOrDispute || '').includes('pressured')
+          ? `${propertyNote}Because you noted pressure to sign away or waive your share, pause before signing any relinquishment deed, release paper, or NOC. Ask for a copy to read calmly and speak with free legal aid first.`
+          : (a.pressureOrDispute || '').includes('dispute') || (a.pressureOrDispute || '').includes('excluded')
+          ? `${propertyNote}Because there is exclusion or tension around the property, keep calm factual notes of dates, conversations, and land details, and reach out to legal aid early rather than arguing alone.`
+          : `${propertyNote}Even without an active dispute right now, quietly noting basic property details and keeping copies of key papers helps you stay informed.`;
+
+      // 3. Privacy guidance tailored to device safety
       const privacyStep =
-        (a.deviceSafety || '').startsWith('Yes') || (a.deviceSafety || '').includes('sometimes')
-          ? 'Because your device is shared or checked, consider setting a PIN lock on Private Notes, using Quick Lock / Panic Clear when stepping away, and closing your browser tab.'
-          : 'Even on a personal device, locking Private Notes when finished adds an extra layer of quiet protection.';
+        (a.deviceSafety || '').startsWith('Yes')
+          ? 'Because this device is shared with family, set a 4+ digit PIN on Private Notes, use Quick Panic Clear when needed, and consider using a private/incognito browser window.'
+          : (a.deviceSafety || '').includes('sometimes')
+          ? 'Because others occasionally use your device, enabling a PIN lock on Private Notes and locking it before stepping away is a smart precaution.'
+          : 'Even on a device only you unlock, locking Private Notes when finished and saving important records safely keeps your notes organized and private.';
 
       return {
         countryLabel: c.label,
@@ -401,47 +441,185 @@
       };
     }
 
+    /**
+     * Upgraded Context-Aware Legal Literacy Engine
+     */
     function generateAiResponse(question) {
-      const q = question.toLowerCase();
-      const country = (COUNTRIES[state.country] || COUNTRIES.INDIA).label;
-      const disclaimer =
-        '\n\n— Educational legal literacy only: This explanation is for general understanding and preparing questions, not formal legal advice or representation.';
+      const raw = question.trim();
+      const q = raw.toLowerCase();
+      const countryCode = state.country || 'INDIA';
+      const country = (COUNTRIES[countryCode] || COUNTRIES.INDIA).label;
+      const ans = state.answers || {};
+      const disclaimer = '\n\n— Educational legal literacy only (not formal legal advice).';
 
-      if (q.includes('waiv') || q.includes('relinquish') || q.includes('release') || q.includes('sign')) {
+      let activeCountry = countryCode;
+      if (/\bkenya\b/i.test(q)) activeCountry = 'KENYA';
+      else if (/\bnigeria\b/i.test(q)) activeCountry = 'NIGERIA';
+      else if (/\bindia\b/i.test(q)) activeCountry = 'INDIA';
+
+      const activeCountryLabel = COUNTRIES[activeCountry].label;
+
+      if (/^(hi|hello|hey|namaste|jambo|how are you|who are you|what can you do)\b/.test(q)) {
+        state.lastTopic = 'general';
         return (
-          `In plain terms, waiving a share or signing a relinquishment/release deed usually means giving up or transferring a claim or interest in property—often with lasting legal consequences once executed or registered. ` +
-          `If relatives ask you to sign quickly without letting you read carefully or speak with someone neutral, it is reasonable to pause, ask what exact right or land is listed, and consult free legal aid before signing anything.${disclaimer}`
+          `Hello! I am the SheOwns Legal Literacy Guide for ${activeCountryLabel}. You can ask me specific questions such as:\n` +
+          `• "What are a daughter's rights in parental or ancestral property?"\n` +
+          `• "What happens if I sign a release or relinquishment deed?"\n` +
+          `• "How do I check land records or title deeds?"\n` +
+          `• "What rights does a widow or married woman have?"\n` +
+          `• "How do I contact NALSA, SEWA, FIDA, or KELIN?"${disclaimer}`
         );
       }
 
-      if (q.includes('india') || q.includes('kenya') || q.includes('nigeria') || q.includes('differ') || q.includes('law')) {
+      if (q.includes('one word') || q.includes('will it work')) {
         return (
-          `Across ${country} (and across India, Kenya, and Nigeria), women’s property and inheritance rights sit at the intersection of statutory/constitutional rules, personal or customary laws, and land/title documentation. ` +
-          `For instance, India has NALSA (15100) and SEWA; Kenya has FIDA Kenya and KELIN; and Nigeria has FIDA Nigeria and WELA. Because exact outcomes depend on family facts, marriage type, and property records, speaking with free legal aid helps clarify your specific situation.${disclaimer}`
+          `Yes — if you ask a specific property, inheritance, document, or legal-aid question (for example: "daughter rights", "release deed", "widow property", or "land records"), I will break down the rules and practical steps for ${activeCountryLabel}.${disclaimer}`
         );
       }
 
-      if (q.includes('nalsa') || q.includes('sewa') || q.includes('fida') || q.includes('kelin') || q.includes('wela') || q.includes('document') || q.includes('ask')) {
+      const isFollowUp =
+        raw.split(/\s+/).length <= 6 &&
+        /\b(how|why|what next|next step|explain|more|detail|process|prove|do i do|can i do|step)\b/.test(q) &&
+        !/(daughter|son|child|widow|wife|marriage|divorce|will|testament|deed|waiv|relinquish|record|mutation|title|registry|muslim|christian|hindu|customary|sharia|nalsa|sewa|fida|kelin|wela|privacy|pin|note|photo|pic|file)/.test(q);
+
+      if (isFollowUp) {
+        const topic = state.lastTopic || 'general';
+        const followUps = {
+          waiver:
+            `Here is HOW to protect yourself if relatives ask you to sign a release/relinquishment deed in ${activeCountryLabel}:\n` +
+            `1. Do NOT sign on the spot—say you need time to read the full document calmly.\n` +
+            `2. Take a photo or note the deed title, plot/survey number, and dates, and save it in Private Notes.\n` +
+            `3. Remember: a registered relinquishment deed permanently transfers your share and is very hard to cancel later.\n` +
+            `4. Show the draft to a free legal-aid lawyer (${activeCountry === 'INDIA' ? 'NALSA helpline 15100' : activeCountry === 'KENYA' ? 'FIDA Kenya / KELIN' : 'FIDA Nigeria'}) before signing anything.`,
+          daughter:
+            `Here is HOW to verify and claim a daughter's inheritance share in ${activeCountryLabel}:\n` +
+            `1. Identify whether the property was self-acquired by the parent or inherited ancestral/family property, and whether a valid registered will exists.\n` +
+            `2. Gather proof of relationship (birth certificate, school/ID records showing parent's name) and the parent's death certificate.\n` +
+            `3. Check current ownership records (${activeCountry === 'INDIA' ? 'Jamabandi / Khata / 7/12 extract / municipal mutation records' : activeCountry === 'KENYA' ? 'Ardhisasa / County Land Registry official search' : 'State Land Registry / Certificate of Occupancy search'}).\n` +
+            `4. Contact ${activeCountry === 'INDIA' ? 'your District Legal Services Authority (DLSA / 15100)' : activeCountry === 'KENYA' ? 'FIDA Kenya' : 'FIDA Nigeria'} for free legal guidance.`,
+          widow:
+            `Here is HOW a widow can protect her home and late spouse's property in ${activeCountryLabel}:\n` +
+            `1. Do NOT move out of the matrimonial home under pressure.\n` +
+            `2. Secure copies of your marriage certificate, spouse's death certificate, IDs, and any house tax, utility bills, or land title papers.\n` +
+            `3. Do NOT sign blank papers or "family settlement" forms handed over after the funeral.\n` +
+            `4. Reach out to ${activeCountry === 'INDIA' ? 'NALSA (15100) or SEWA' : activeCountry === 'KENYA' ? 'KELIN or FIDA Kenya' : 'FIDA Nigeria'} if in-laws threaten eviction.`,
+          marriage:
+            `Here is HOW marital property rights work in practice in ${activeCountryLabel}:\n` +
+            `1. Keep records of financial and non-financial contributions to the household, home loans, or land purchases.\n` +
+            `2. Check whose name is registered on the sale deed or title—joint registration gives far stronger protection.\n` +
+            `3. In ${activeCountry === 'KENYA' ? 'Kenya, under the Matrimonial Property Act 2013, spousal consent is legally required before selling or mortgaging matrimonial land.' : activeCountry === 'INDIA' ? 'India, a wife has a right of residence in the shared household under the Protection of Women from Domestic Violence Act, even if the house is not in her name.' : 'Nigeria, statutory marriage under the Marriage Act gives stronger spousal property protection than unregistered arrangements.'}`,
+          records:
+            `Here is HOW to check land and property records in ${activeCountryLabel}:\n` +
+            `1. Note the exact village/ward/county, street address, or plot/survey number.\n` +
+            `2. ${activeCountry === 'INDIA' ? 'In India, most states let you view Record of Rights (RoR / Jamabandi / Khata / Bhulekh) online using district, tehsil, and village details.' : activeCountry === 'KENYA' ? 'In Kenya, you can conduct an official Land Registry search (or via Ardhisasa) using the Title Number.' : 'In Nigeria, a search at the State Land Registry or GIS with the plot/C-of-O number shows registered ownership.'}\n` +
+            `3. Attach photos or files in SheOwns Private Notes and enable a PIN lock if needed.`,
+          will:
+            `Here is HOW wills and succession rules interact in ${activeCountryLabel}:\n` +
+            `1. Without a will (intestate), statutory or personal succession laws automatically divide the estate among legal heirs.\n` +
+            `2. If relatives claim there is a will excluding you, ask to see a copy and check if it was properly signed and witnessed.\n` +
+            `3. In ${activeCountry === 'INDIA' ? 'India, a parent cannot unilaterally will away a daughter’s birthright coparcenary share in ancestral Hindu property.' : 'both Kenya and Nigeria, dependents unfairly cut out of a will can apply to court for reasonable provision.'}`,
+          legalaid:
+            `Here is HOW to approach free legal aid in ${activeCountryLabel} step by step:\n` +
+            `1. Write down a short timeline (who owned the property, what happened, and what relatives are asking) in Private Notes.\n` +
+            `2. ${activeCountry === 'INDIA' ? 'Call 15100 (NALSA) or visit your District Legal Services Authority (DLSA)—women are entitled to free legal aid.' : activeCountry === 'KENYA' ? 'Contact FIDA Kenya or KELIN legal aid clinics with your ID and any property/family details.' : 'Contact your state branch of FIDA Nigeria for free legal counseling and mediation.'}\n` +
+            `3. You do not need every original deed in hand before asking for initial guidance.`,
+          privacy:
+            `Here is HOW to keep your activity hidden on a shared phone:\n` +
+            `1. Open SheOwns inside an Incognito / Private browser tab.\n` +
+            `2. Set a 4-digit PIN inside the "Private notes" tab.\n` +
+            `3. Tap "Quick Panic Clear" in Private Notes to wipe notes, attachments, and chat history in one tap.`,
+          general:
+            `To give you exact step-by-step guidance for ${activeCountryLabel}, tell me which fits best:\n` +
+            `1. A daughter asking about parents' or grandparents' land/house\n` +
+            `2. A married woman or widow protecting her home\n` +
+            `3. Being pressured to sign a waiver/release paper\n` +
+            `4. Checking land records or contacting free legal aid`,
+        };
+
+        return `${followUps[topic] || followUps.general}${disclaimer}`;
+      }
+
+      if (/(waiv|relinquish|release|sign|forfeit|surrender|noc|no objection|stamp paper)/.test(q)) {
+        state.lastTopic = 'waiver';
         return (
-          `When speaking with legal aid or a women’s rights organization in ${country}, it helps to organize: (1) your family relationship and life situation, (2) the region/district/county and type of land or home, (3) any papers or notices you have seen or been asked to sign, and (4) your main questions. ` +
-          `You do not need legal jargon to start—simply sharing the facts clearly is enough.${disclaimer}`
+          `In ${activeCountryLabel}, signing a relinquishment deed, release deed, or "No Objection Certificate" (NOC) usually means legally giving up your ownership share in family property. ` +
+          `Once signed and registered, it is permanent and hard to reverse. Pause before signing anything under pressure and consult free legal aid first. ` +
+          `(Ask "But how?" for step-by-step protection steps.)${disclaimer}`
         );
       }
 
-      if (q.includes('privacy') || q.includes('phone') || q.includes('shared') || q.includes('pin') || q.includes('note')) {
+      if (/(daughter|girl|sister|parent|father|mother|ancestral|coparcenar|son|brother|birthright)/.test(q)) {
+        state.lastTopic = 'daughter';
+        if (activeCountry === 'INDIA') {
+          const lawNote = ans.personalLaw === 'Muslim'
+            ? 'Under Muslim personal law in India, daughters have fixed inheritance shares that cannot be taken away by family custom.'
+            : ans.personalLaw === 'Christian' || ans.personalLaw === 'Parsi'
+            ? 'Under the Indian Succession Act (for Christians and Parsis), daughters and sons inherit equal shares in intestate property.'
+            : 'Under the Hindu Succession (Amendment) Act, 2005 (covering Hindus, Sikhs, Jains, and Buddhists), daughters are coparceners by birth with equal rights in ancestral property alongside sons.';
+          return `${lawNote} Ask "But how?" to see how to check records and assert your share.${disclaimer}`;
+        }
+        if (activeCountry === 'KENYA') {
+          return `In Kenya, the Constitution and the Law of Succession Act protect daughters' inheritance rights alongside sons, and customs excluding daughters from inheriting family land are unconstitutional. Ask "But how?" for next steps.${disclaimer}`;
+        }
+        return `In Nigeria, court precedent confirms that customary rules barring daughters from inheriting their father's property violate constitutional anti-discrimination protections. Ask "But how?" for steps to verify records and get support.${disclaimer}`;
+      }
+
+      if (/(widow|husband died|late husband|spouse died|in-law|evict|grab)/.test(q)) {
+        state.lastTopic = 'widow';
+        if (activeCountry === 'INDIA') {
+          return `In India, a widow is a Class I heir under Hindu law and holds succession rights under Muslim and Christian laws as well, with protection against unlawful eviction from the shared home. Ask "But how?" for protection steps.${disclaimer}`;
+        }
+        if (activeCountry === 'KENYA') {
+          return `In Kenya, the Law of Succession Act protects a surviving spouse's interest in the matrimonial home, and organizations like KELIN and FIDA Kenya support widows facing property grabbing. Ask "But how?" for next steps.${disclaimer}`;
+        }
+        return `In Nigeria, widows in statutory marriages have statutory inheritance protections, and courts oppose coercive disinheritance. FIDA Nigeria and WELA can help guide next steps. Ask "But how?" for practical steps.${disclaimer}`;
+      }
+
+      if (/(marri|wife|spouse|divorce|separat|matrimonial|husband)/.test(q)) {
+        state.lastTopic = 'marriage';
+        if (activeCountry === 'KENYA') {
+          return `In Kenya, the Matrimonial Property Act 2013 recognizes monetary and non-monetary contributions and requires spousal consent before selling or mortgaging matrimonial land. Ask "But how?" for practical steps.${disclaimer}`;
+        }
+        if (activeCountry === 'INDIA') {
+          return `In India, a wife has a right of residence in the shared household, maintenance/alimony rights, and ownership over her Streedhan, even when title is in a spouse's name. Ask "But how?" for practical steps.${disclaimer}`;
+        }
+        return `In Nigeria, statutory marriages carry distinct property and maintenance protections compared to customary arrangements. Ask "But how?" for next steps.${disclaimer}`;
+      }
+
+      if (/(will|testament|intestate|probate|death certificate|pass away|died)/.test(q)) {
+        state.lastTopic = 'will';
         return (
-          `SheOwns requires no account, email, or phone login, and Private Notes are stored in your browser on this device rather than a public cloud profile. ` +
-          `On a shared phone, you can enable a PIN lock in Private Notes, use "Lock / Panic Clear" when stepping away, and clear recent browser history or use a private tab if needed.${disclaimer}`
+          `In ${activeCountryLabel}, inheritance rules differ depending on whether there is a valid Will or no Will (intestate succession), as well as whether property is ancestral or self-acquired. Ask "But how?" for details.${disclaimer}`
         );
       }
 
+      if (/(record|mutation|title|deed|registry|jamabandi|khata|bhulekh|ardhisasa|c of o|certificate of occupancy|survey|land)/.test(q)) {
+        state.lastTopic = 'records';
+        return (
+          `In ${activeCountryLabel}, checking official land/revenue records (${activeCountry === 'INDIA' ? 'Jamabandi / Khata / 7/12 / mutation records' : activeCountry === 'KENYA' ? 'Land Registry / Ardhisasa title search' : 'State Land Registry / C of O / Deed search'}) helps confirm current registered ownership. Ask "But how?" for steps.${disclaimer}`
+        );
+      }
+
+      if (/(nalsa|sewa|fida|kelin|wela|legal aid|lawyer|help|document|prepare|cost|free|money|fee)/.test(q)) {
+        state.lastTopic = 'legalaid';
+        return (
+          `Free legal aid and support in ${activeCountryLabel} include ${activeCountry === 'INDIA' ? 'NALSA (15100) and SEWA' : activeCountry === 'KENYA' ? 'FIDA Kenya and KELIN' : 'FIDA Nigeria and WELA'}. Ask "But how?" to see how to prepare simple facts first.${disclaimer}`
+        );
+      }
+
+      if (/(privacy|phone|shared|pin|note|safe|secret|history|delete|panic|photo|pic|file)/.test(q)) {
+        state.lastTopic = 'privacy';
+        return (
+          `SheOwns has zero login and keeps notes, photos, and files locally in your browser on this device. You can set a 4+ digit PIN in Private Notes or tap "Quick Panic Clear" to wipe data immediately.${disclaimer}`
+        );
+      }
+
+      state.lastTopic = 'general';
       return (
-        `In ${country}, understanding property and inheritance rights usually starts with four pieces: (1) which family or personal/customary framework applies, (2) the life situation (such as parental inheritance, marriage, widowhood, or separation), (3) whether the property is land, a home, or recorded under a specific title/will, and (4) whether there is any pressure to sign or agree quickly. ` +
-        `Ask a follow-up about any of those four parts—or check the Get Help tab for free legal-aid contacts in ${country}.${disclaimer}`
+        `To give you a clear answer for ${activeCountryLabel}, share a bit more detail—for example: daughter rights, widow/marriage property, signing a waiver/release deed, checking land records, or contacting free legal aid.${disclaimer}`
       );
     }
-
-    function esc(str) {
+        function esc(str) {
       return String(str || '')
         .replace(/&/g, '&amp;')
         .replace(/</g, '&lt;')
@@ -465,7 +643,6 @@
       return `
         <header class="w-full border-b border-borderWarm/80 bg-cream/85 backdrop-blur-xs sticky top-0 z-30">
           <div class="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
-            <!-- Terracotta S Badge + SheOwns Brand Header -->
             <button
               type="button"
               data-action="nav"
@@ -481,7 +658,6 @@
               </span>
             </button>
 
-            <!-- Desktop Navigation -->
             <nav class="hidden md:flex items-center gap-7 text-[13.5px]" aria-label="Main Navigation">
               ${links
                 .map((item) => {
@@ -504,7 +680,6 @@
                 .join('')}
             </nav>
 
-            <!-- Mobile Hamburger -->
             <button
               type="button"
               data-action="toggle-menu"
@@ -520,7 +695,6 @@
             </button>
           </div>
 
-          <!-- Mobile Drawer -->
           ${
             mobileMenuOpen
               ? `
@@ -557,7 +731,6 @@
 
       return `
         <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 pt-10 sm:pt-16 pb-16 fade-in">
-          <!-- Country Selector Strip -->
           <div class="flex flex-wrap items-center justify-between gap-3 mb-8 sm:mb-10">
             <div class="inline-flex items-center gap-1 bg-surface border border-borderWarm rounded-full p-1 text-xs">
               <span class="pl-2.5 pr-1 text-subtle">Region:</span>
@@ -584,7 +757,7 @@
               India · Kenya · Nigeria
             </span>
           </div>
-          <!-- Editorial Two-Column Hero -->
+
           <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 lg:gap-12 items-start">
             <div class="lg:col-span-7">
               <div class="flex items-center gap-2 text-[11px] font-medium tracking-[0.14em] uppercase text-terracotta mb-4">
@@ -603,7 +776,6 @@
                 SheOwns helps women explore inheritance laws, name the pressure they may be facing, and find a safe next step.
               </p>
 
-              <!-- Muted Sage/Slate Primary Button -->
               <div class="mt-7">
                 <button
                   type="button"
@@ -616,7 +788,6 @@
                 </button>
               </div>
 
-              <!-- Zero-Login Privacy Notice -->
               <div class="mt-3.5 flex items-center gap-2 text-[12px] text-subtle">
                 <svg class="w-3.5 h-3.5 text-subtle shrink-0" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                   <path stroke-linecap="round" stroke-linejoin="round" d="M12 15v2m-6 4h12a2 2 0 002-2v-6a2 2 0 00-2-2H6a2 2 0 00-2 2v6a2 2 0 002 2zm10-10V7a4 4 0 00-8 0v4h8z"/>
@@ -625,7 +796,6 @@
               </div>
             </div>
 
-            <!-- Right Column Stats Callouts -->
             <div class="lg:col-span-5 lg:pl-6 lg:pt-8">
               <div class="border-l border-roseRule/80 pl-6 sm:pl-8 space-y-8">
                 <div class="pb-7 border-b border-borderWarm/90">
@@ -649,7 +819,6 @@
             </div>
           </div>
 
-          <!-- Bottom Quick Action Cards -->
           <div class="mt-14 sm:mt-16 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
             <button
               type="button"
@@ -657,7 +826,7 @@
               data-view="notes"
               class="w-full text-left bg-surface hover:bg-white border border-borderWarm rounded-[6px] px-5 py-4 flex items-center justify-between gap-4 transition-colors group"
             >
-              <div class="flex items-center gap-3.5">
+                          <div class="flex items-center gap-3.5">
                 <span class="w-8 h-8 rounded-[4px] bg-cream border border-borderWarm flex items-center justify-center text-terracotta shrink-0">
                   <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
                     <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
@@ -665,7 +834,7 @@
                 </span>
                 <div>
                   <span class="block font-semibold text-[14px] text-ink group-hover:text-forest transition-colors">
-                    Keep private notes
+                    Keep private notes &amp; files
                   </span>
                   <span class="block text-xs text-subtle mt-0.5">
                     Local vault on this device · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}${pinHash ? ' · PIN enabled' : ''}
@@ -727,7 +896,7 @@
 
             <div class="mt-8">
               <div class="text-[11px] font-medium tracking-[0.14em] uppercase text-terracotta mb-2">
-                ${esc(cObj.eyebrow)} · PLAIN-LANGUAGE SUMMARY
+                ${esc(cObj.eyebrow)} · TAILORED SUMMARY
               </div>
               <h2 class="editorial-heading text-[34px] sm:text-[42px] leading-[1.12] text-ink font-normal">
                 A calm starting point for <span class="italic text-forest">your next step.</span>
@@ -753,12 +922,12 @@
 
             <div class="mt-5 space-y-4">
               <div class="bg-surface border border-borderWarm rounded-[6px] p-5">
-                <h3 class="editorial-heading text-xl text-ink font-normal">Legal &amp; Property Context</h3>
+                <h3 class="editorial-heading text-xl text-ink font-normal">Legal &amp; Family Context</h3>
                 <p class="mt-2 text-sm text-muted leading-relaxed">${esc(sum.legalContext)}</p>
               </div>
 
               <div class="bg-surface border border-borderWarm rounded-[6px] p-5">
-                <h3 class="editorial-heading text-xl text-ink font-normal">Navigating Pressure &amp; Decisions</h3>
+                <h3 class="editorial-heading text-xl text-ink font-normal">Property, Pressure &amp; Next Steps</h3>
                 <p class="mt-2 text-sm text-muted leading-relaxed">${esc(sum.pressureStep)}</p>
               </div>
 
@@ -789,6 +958,7 @@
           </main>
         `;
       }
+
       const step = QUESTIONNAIRE_STEPS[state.stepIndex] || QUESTIONNAIRE_STEPS[0];
       const chosen = state.answers[step.id] || '';
       const numLabel = `${String(state.stepIndex + 1).padStart(2, '0')} / ${String(total).padStart(2, '0')}`;
@@ -900,9 +1070,7 @@
         </main>
       `;
     }
-
-    function renderPrivateNotes() {
-      // Lock screen when optional PIN lock is active
+        function renderPrivateNotes() {
       if (pinHash && vaultLocked) {
         return `
           <main class="flex-1 max-w-lg w-full mx-auto px-5 sm:px-8 pt-14 pb-16 fade-in">
@@ -955,10 +1123,10 @@
                 NO ACCOUNT · NO EMAIL · STAYS ON THIS DEVICE
               </div>
               <h2 class="editorial-heading text-[34px] sm:text-[42px] leading-[1.12] text-ink font-normal">
-                Private <span class="italic text-forest">notes vault.</span>
+                Private notes &amp; <span class="italic text-forest">documents.</span>
               </h2>
               <p class="mt-2 text-sm text-muted max-w-xl">
-                Saved strictly in your browser’s local storage on this device. Optional PIN lock and quick panic-clear help protect shared devices.
+                Write notes and attach photos or files locally in this browser. Keep files under 1.5 MB so device storage stays smooth.
               </p>
             </div>
 
@@ -987,48 +1155,105 @@
           </div>
 
           <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
-            <!-- Left 7 Cols: Note Composer + Saved Notes -->
             <div class="lg:col-span-7 space-y-6">
               <form id="create-note-form" class="bg-surface border border-borderWarm rounded-[6px] p-5 sm:p-6 space-y-4">
                 <div class="text-xs font-semibold uppercase tracking-wider text-muted">
-                  New Private Note (Stored Locally)
+                  New Private Note or Document Entry (Stored Locally)
                 </div>
 
                 <input
                   id="note-title-input"
                   type="text"
-                  placeholder="Topic (e.g., Land record details, Legal aid questions)"
+                  placeholder="Topic (e.g., Land record photo, Deed draft, Legal aid notes)"
                   class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2.5 text-sm text-ink placeholder:text-subtle focus:outline-none focus:border-sageCta"
                 />
 
                 <textarea
                   id="note-body-input"
-                  rows="4"
-                  required
-                  placeholder="Write private notes, dates, or reminders on this device..."
+                  rows="3"
+                  placeholder="Write notes, dates, or reminders (optional if attaching a photo or file)..."
                   class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2.5 text-sm text-ink placeholder:text-subtle focus:outline-none focus:border-sageCta leading-relaxed"
                 ></textarea>
 
-                <div class="flex justify-end">
+                <!-- Hidden File Inputs for Add Pic & Add File -->
+                <input
+                  id="add-pic-input"
+                  type="file"
+                  accept="image/*"
+                  class="hidden"
+                />
+                <input
+                  id="add-file-input"
+                  type="file"
+                  accept=".pdf,.doc,.docx,.txt,.csv,.jpg,.jpeg,.png,.webp"
+                  class="hidden"
+                />
+
+                <div class="flex flex-wrap items-center gap-2.5 pt-1">
+                  <button
+                    type="button"
+                    data-action="trigger-add-pic"
+                    class="inline-flex items-center gap-1.5 bg-cream hover:bg-white text-ink border border-borderWarm text-xs font-medium px-3.5 py-2 rounded-[4px] transition-colors"
+                  >
+                    <span>+ Add pic</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-action="trigger-add-file"
+                    class="inline-flex items-center gap-1.5 bg-cream hover:bg-white text-ink border border-borderWarm text-xs font-medium px-3.5 py-2 rounded-[4px] transition-colors"
+                  >
+                    <span>+ Add file</span>
+                  </button>
+                </div>
+
+                ${
+                  draftAttachment
+                    ? `
+                  <div class="bg-cream/80 border border-borderWarm rounded-[4px] p-3 flex items-center justify-between gap-3">
+                    <div class="flex items-center gap-3 min-w-0">
+                      ${
+                        draftAttachment.isImage
+                          ? `<img src="${draftAttachment.dataUrl}" alt="${esc(draftAttachment.name)}" class="w-12 h-12 object-cover rounded border border-borderWarm shrink-0" />`
+                          : `<span class="px-2 py-1 text-[11px] font-medium bg-surface border border-borderWarm rounded text-forest shrink-0">FILE</span>`
+                      }
+                      <div class="min-w-0">
+                        <div class="text-xs font-medium text-ink truncate">${esc(draftAttachment.name)}</div>
+                        <div class="text-[11px] text-subtle">${formatFileSize(draftAttachment.size)}</div>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      data-action="remove-draft-attachment"
+                      class="text-xs text-terracotta hover:underline shrink-0"
+                    >
+                      Remove
+                    </button>
+                  </div>
+                `
+                    : ''
+                }
+
+                <div class="flex justify-end pt-1">
                   <button
                     type="submit"
                     class="bg-sageCta hover:bg-sageCtaHover text-white text-sm font-medium px-5 py-2.5 rounded-[4px] transition-colors"
                   >
-                    Save note on this device
+                    Save on this device
                   </button>
                 </div>
               </form>
 
               <div class="space-y-3">
                 <h3 class="text-xs font-semibold uppercase tracking-wider text-subtle">
-                  Saved Notes on This Device (${notes.length})
+                  Saved Notes &amp; Attachments on This Device (${notes.length})
                 </h3>
 
                 ${
                   notes.length === 0
                     ? `
                   <div class="bg-surface border border-borderWarm rounded-[6px] p-6 text-sm text-muted">
-                    No private notes saved yet. Notes you create stay only on this device.
+                    No private notes or files saved yet. Everything you add stays only on this device.
                   </div>
                 `
                     : notes
@@ -1040,7 +1265,34 @@
                             <h4 class="font-semibold text-sm text-ink">${esc(n.title || 'Private Note')}</h4>
                             <span class="text-[11px] text-subtle">· ${esc(n.date || '')}</span>
                           </div>
-                          <p class="mt-2 text-sm text-muted leading-relaxed whitespace-pre-line">${esc(n.body)}</p>
+                          ${
+                            n.body
+                              ? `<p class="mt-2 text-sm text-muted leading-relaxed whitespace-pre-line">${esc(n.body)}</p>`
+                              : ''
+                          }
+                          ${
+                            n.attachment
+                              ? `
+                            <div class="mt-3 p-3 rounded-[4px] bg-cream/75 border border-borderWarm/80">
+                              ${
+                                n.attachment.isImage && n.attachment.dataUrl
+                                  ? `<img src="${n.attachment.dataUrl}" alt="${esc(n.attachment.name)}" class="max-h-56 rounded border border-borderWarm mb-2" />`
+                                  : ''
+                              }
+                              <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+                                <span class="text-ink font-medium truncate">
+                                  ${esc(n.attachment.name)} <span class="text-subtle font-normal">(${formatFileSize(n.attachment.size)})</span>
+                                </span>
+                                ${
+                                  n.attachment.dataUrl
+                                    ? `<a href="${n.attachment.dataUrl}" download="${esc(n.attachment.name)}" class="text-forest font-medium hover:underline">Download</a>`
+                                    : ''
+                                }
+                              </div>
+                            </div>
+                          `
+                              : ''
+                          }
                         </div>
                         <button
                           type="button"
@@ -1058,7 +1310,6 @@
               </div>
             </div>
 
-            <!-- Right 5 Cols: Optional PIN Lock + Document Checklist Notes -->
             <aside class="lg:col-span-5 space-y-6">
               <div class="bg-surface border border-borderWarm rounded-[6px] p-5">
                 <h3 class="editorial-heading text-xl text-ink font-normal">Optional PIN / Passcode Lock</h3>
@@ -1143,9 +1394,8 @@
           </div>
         </main>
       `;
-    }
-
-    function renderGetHelp() {
+        }
+        function renderGetHelp() {
       const cObj = COUNTRIES[state.country] || COUNTRIES.INDIA;
 
       return `
@@ -1185,7 +1435,6 @@
           </div>
 
           <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
-            <!-- Left 6 Cols: Country-Filtered Free Legal-Aid Directory -->
             <section class="lg:col-span-6 space-y-4">
               <div class="bg-surface border border-borderWarm rounded-[6px] p-5 sm:p-6">
                 <div class="text-[11px] font-medium tracking-[0.14em] uppercase text-terracotta mb-1">
@@ -1212,7 +1461,6 @@
               </div>
             </section>
 
-            <!-- Right 6 Cols: Responsible AI Legal Literacy Chat -->
             <section class="lg:col-span-6 bg-surface border border-borderWarm rounded-[6px] overflow-hidden flex flex-col">
               <div class="px-5 py-4 border-b border-borderWarm bg-cream/60">
                 <h3 class="font-semibold text-sm text-ink">Responsible AI Legal Literacy Chat</h3>
@@ -1332,6 +1580,36 @@
       }
     }
 
+    function handleSelectedFile(file, forceImage) {
+      if (!file) return;
+      if (file.size > MAX_ATTACHMENT_BYTES) {
+        showBanner('Please choose a smaller file or photo (under 1.5 MB) so browser storage stays reliable.');
+        return;
+      }
+      const reader = new FileReader();
+      reader.onload = () => {
+        const isImage = Boolean(forceImage || (file.type && file.type.startsWith('image/')));
+        draftAttachment = {
+          name: file.name,
+          type: file.type || 'application/octet-stream',
+          size: file.size,
+          dataUrl: String(reader.result || ''),
+          isImage,
+        };
+        render();
+      };
+      reader.readAsDataURL(file);
+    }
+
+    document.addEventListener('change', (e) => {
+      if (!e.target) return;
+      if (e.target.id === 'add-pic-input') {
+        handleSelectedFile(e.target.files && e.target.files[0], true);
+      } else if (e.target.id === 'add-file-input') {
+        handleSelectedFile(e.target.files && e.target.files[0], false);
+      }
+    });
+
     document.addEventListener('click', (e) => {
       const btn = e.target.closest('[data-action]');
       if (!btn) return;
@@ -1388,11 +1666,20 @@
         });
         saveNotes(notes);
         showBanner('Summary saved to Private Notes on this device.');
+      } else if (action === 'trigger-add-pic') {
+        const inp = document.getElementById('add-pic-input');
+        if (inp) inp.click();
+      } else if (action === 'trigger-add-file') {
+        const inp = document.getElementById('add-file-input');
+        if (inp) inp.click();
+      } else if (action === 'remove-draft-attachment') {
+        draftAttachment = null;
+        render();
       } else if (action === 'delete-single-note') {
         const id = btn.getAttribute('data-id');
         notes = notes.filter((n) => n.id !== id);
         saveNotes(notes);
-        showBanner('Note removed from this device.');
+        showBanner('Removed from this device.');
       } else if (action === 'lock-vault') {
         if (pinHash) {
           vaultLocked = true;
@@ -1405,13 +1692,15 @@
         showBanner('PIN lock removed.');
       } else if (action === 'panic-clear-all') {
         notes = [];
+        draftAttachment = null;
         pinHash = '';
         vaultLocked = false;
         saveNotes([]);
         savePinHash('');
+        state.lastTopic = 'general';
         state.chatMessages = [state.chatMessages[0]];
         saveSession(state);
-        showBanner('Vault notes, PIN, and chat history cleared from this device.');
+        showBanner('Vault notes, files, PIN, and chat history cleared from this device.');
       } else if (action === 'add-checklist-note') {
         const item = btn.getAttribute('data-item') || '';
         if (item) {
@@ -1447,15 +1736,26 @@
         const b = document.getElementById('note-body-input');
         const title = t ? t.value.trim() : '';
         const body = b ? b.value.trim() : '';
-        if (!body) return;
+        if (!body && !draftAttachment) {
+          showBanner('Write a note or attach a photo/file before saving.');
+          return;
+        }
 
-        notes.unshift({
+        const newNote = {
           id: String(Date.now()),
-          title: title || 'Private Note',
+          title: title || (draftAttachment ? draftAttachment.name : 'Private Note'),
           body,
+          attachment: draftAttachment ? { ...draftAttachment } : null,
           date: new Date().toLocaleDateString(),
-        });
-        saveNotes(notes);
+        };
+
+        const updated = [newNote, ...notes];
+        if (!saveNotes(updated)) {
+          showBanner('Browser storage is full. Delete an older note or remove a large attachment first.');
+          return;
+        }
+        notes = updated;
+        draftAttachment = null;
         render();
         showBanner('Saved locally on this device.');
       } else if (e.target.id === 'set-pin-form') {
@@ -1498,4 +1798,4 @@
   </script>
 </body>
 </html>
-
+ 
