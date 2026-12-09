@@ -1644,8 +1644,8 @@ async function generateAiResponseAsync(question, history = []) {
       }
     });
 
-    document.addEventListener('click', (e) => {
-      const btn = e.target.closest('[data-action]');
+    document.addEventListener('click', async (e) => {
+     const btn = e.target.closest('[data-action]');
       if (!btn) return;
       const action = btn.getAttribute('data-action');
 
@@ -1751,7 +1751,8 @@ async function generateAiResponseAsync(question, history = []) {
         const prompt = btn.getAttribute('data-prompt') || '';
         if (prompt.trim()) {
           state.chatMessages.push({ role: 'user', text: prompt.trim() });
-          state.chatMessages.push({ role: 'assistant', text: generateAiResponse(prompt.trim()) });
+          state.chatMessages.push({ role: 'assistant', text: await generateAiResponseAsync(prompt.trim(), state.chatMessages) });
+          
           saveSession(state);
           render();
         }
@@ -1761,7 +1762,7 @@ async function generateAiResponseAsync(question, history = []) {
       }
     });
 
-    document.addEventListener('submit', (e) => {
+    document.addEventListener('submit', async (e) => 
       if (!e.target) return;
 
       if (e.target.id === 'create-note-form') {
@@ -1822,7 +1823,7 @@ async function generateAiResponseAsync(question, history = []) {
         const text = input ? input.value.trim() : '';
         if (!text) return;
         state.chatMessages.push({ role: 'user', text });
-        state.chatMessages.push({ role: 'assistant', text: generateAiResponse(text) });
+        state.chatMessages.push({ role: 'assistant', text: await generateAiResponseAsync(text, state.chatMessages) });
         saveSession(state);
         render();
       }
