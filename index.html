@@ -1,1 +1,693 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+ <meta charset="UTF-8" />
+ <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+ <title>SheOwns — Your family’s land. Your right to understand it.</title>
 
+ <!-- Google Fonts: Newsreader (editorial serif) + Inter (clean sans-serif UI) -->
+ <link rel="preconnect" href="https://fonts.googleapis.com" />
+ <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+ <link
+ href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400;1,6..72,500&display=swap"
+ rel="stylesheet"
+ />
+
+ <!-- Tailwind CSS via CDN -->
+ <script src="https://cdn.tailwindcss.com"></script>
+ <script>
+ tailwind.config = {
+ theme: {
+ extend: {
+ colors: {
+ cream: '#F7F5F0',
+ surface: '#FCFBF8',
+ borderWarm: '#E3DFD7',
+ sageCta: '#687C72',
+ sageCtaHover: '#55685E',
+ forest: '#2F4F46',
+ terracotta: '#B85D43',
+ roseRule: '#D9A79C',
+ ink: '#1E2421',
+ muted: '#5D6660',
+ subtle: '#7D8680',
+ },
+ fontFamily: {
+ serif: ['"Newsreader"', 'Georgia', 'Cambria', '"Times New Roman"', 'serif'],
+ sans: ['"Inter"', '-apple-system', 'BlinkMacSystemFont', 'sans-serif'],
+ },
+ },
+ },
+ };
+ </script>
+
+ <style>
+ html, body {
+ background-color: #F7F5F0;
+ color: #1E2421;
+ font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+ -webkit-font-smoothing: antialiased;
+ overflow-x: hidden;
+ }
+
+ body::before {
+ content: "";
+ position: fixed;
+ top: -150px;
+ right: -150px;
+ width: 680px;
+ height: 680px;
+ border-radius: 9999px;
+ background: radial-gradient(circle, rgba(164, 179, 134, 0.22) 0%, rgba(164, 179, 134, 0.07) 48%, rgba(247, 245, 240, 0) 72%);
+ pointer-events: none;
+ z-index: 0;
+ }
+
+ .editorial-heading {
+ font-family: 'Newsreader', Georgia, serif;
+ letter-spacing: -0.02em;
+ }
+
+ .fade-in {
+ animation: fadeIn 0.22s ease-out;
+ }
+
+ @keyframes fadeIn {
+ from { opacity: 0; transform: translateY(6px); }
+ to { opacity: 1; transform: translateY(0); }
+ }
+ </style>
+</head>
+<body class="min-h-screen flex flex-col relative">
+ <div id="app" class="relative z-10 flex flex-col min-h-screen"></div>
+
+ <script>
+ /**
+ * SheOwns Client-Side State & Context-Aware Knowledge Engine
+ * Zero-login, zero-tracking: all notes, attachments, PIN hashes, and chat context stay in localStorage.
+ */
+ const WORKER_URL = 'https://sheowns.aahanasb22.workers.dev';
+ const STORAGE_KEYS = {
+ NOTES: 'sheowns_vault_notes_v3',
+ PIN_HASH: 'sheowns_vault_pin_hash_v2',
+ SESSION: 'sheowns_session_v2',
+ };
+ const MAX_ATTACHMENT_BYTES = 1.5 * 1024 * 1024; // ~1.5 MB safe localStorage cap per file
+
+ const COUNTRIES = {
+ INDIA: {
+ id: 'INDIA',
+ label: 'India',
+ eyebrow: 'INDIA',
+ legalAid: [
+ {
+ name: 'NALSA (National Legal Services Authority)',
+ focus: 'Free legal aid, representation, and Lok Adalat guidance across India',
+ detail: 'Provides free legal services to women, children, scheduled castes/tribes, and low-income citizens through District Legal Services Authorities (DLSA) and Taluk Legal Services Committees (TLSC).',
+ contact: 'Toll-Free Helpline: 15100 · DLSA / TLSC Legal Aid Clinics · nalsa.gov.in',
+ },
+ {
+ name: 'SEWA (Self Employed Women’s Association)',
+ focus: 'Land and housing rights support for informal and working women',
+ detail: 'Supports women workers—including informal, home-based, agricultural, and urban workers—with collective organizing, rights awareness, and land/housing security advocacy.',
+ contact: 'sewa.org · State & regional SEWA collectives across India',
+ },
+ ],
+ },
+ KENYA: {
+ id: 'KENYA',
+ label: 'Kenya',
+ eyebrow: 'KENYA',
+ legalAid: [
+ {
+ name: 'FIDA Kenya (Federation of Women Lawyers — Kenya)',
+ focus: 'Women’s legal aid, succession rights, and family property support',
+ detail: 'Offers legal representation, legal literacy, mediation, and support for women navigating inheritance exclusion, spousal property disputes, or family pressure in Kenya.',
+ contact: 'fidakenya.org · Regional offices & legal aid clinics across Kenya',
+ },
+ {
+ name: 'KELIN (Kenya Legal and Ethical Issues Network on HIV & AIDS)',
+ focus: 'Land, housing, and property rights protection for widows and vulnerable women',
+ detail: 'Works on protecting women’s land, housing, and inheritance rights—especially widows and marginalized women facing unlawful eviction or property grabbing.',
+ contact: 'kelinkenya.org · Community paralegal & legal support programs',
+ },
+ ],
+ },
+ NIGERIA: {
+ id: 'NIGERIA',
+ label: 'Nigeria',
+ eyebrow: 'NIGERIA',
+ legalAid: [
+ {
+ name: 'FIDA Nigeria (International Federation of Women Lawyers)',
+ focus: 'Free/accessible legal assistance and inheritance rights advocacy for women',
+ detail: 'Provides legal counseling, court representation, and rights education for women and children experiencing disinheritance, family coercion, or property disputes across Nigeria.',
+ contact: 'fida.org.ng · State branches nationwide',
+ },
+ {
+   return true;
+ } catch (e) {
+ return false;
+ }
+ }
+
+ function loadPinHash() {
+ try {
+ return localStorage.getItem(STORAGE_KEYS.PIN_HASH) || '';
+ } catch (e) {
+ return '';
+ }
+ }
+
+ function savePinHash(hash) {
+ try {
+ if (hash) {
+ localStorage.setItem(STORAGE_KEYS.PIN_HASH, hash);
+ } else {
+ localStorage.removeItem(STORAGE_KEYS.PIN_HASH);
+ }
+ } catch (e) {}
+ }
+
+ function loadSession() {
+ try {
+ const raw = localStorage.getItem(STORAGE_KEYS.SESSION);
+ if (raw) {
+ const parsed = JSON.parse(raw);
+ if (!parsed.lastTopic) parsed.lastTopic = 'general';
+ return parsed;
+ }
+ } catch (e) {}
+ return {
+ view: 'home',
+ country: 'INDIA',
+ stepIndex: 0,
+ showSummary: false,
+ lastTopic: 'general',
+ answers: {
+ personalLaw: 'Hindu / Sikh / Jain / Buddhist',
+ familySituation: '',
+ propertyType: '',
+ pressureOrDispute: '',
+ deviceSafety: '',
+ },
+ chatMessages: [
+ {
+ role: 'assistant',
+ text: 'Welcome to SheOwns Legal Literacy Chat. Ask me anything—property and inheritance questions, free legal aid, or general questions.\n\nEducational legal literacy only: General information to help you understand concepts and prepare questions—not formal legal advice.',
+ },
+ ],
+ };
+ }
+
+ function saveSession(s) {
+ try {
+ localStorage.setItem(
+ STORAGE_KEYS.SESSION,
+ JSON.stringify({
+ view: s.view,
+ country: s.country,
+ stepIndex: s.stepIndex,
+ showSummary: s.showSummary,
+ lastTopic: s.lastTopic || 'general',
+ answers: s.answers,
+ chatMessages: s.chatMessages.slice(-24),
+ })
+ );
+ } catch (e) {}
+ }
+
+ let state = loadSession();
+ let notes = loadNotes();
+ let pinHash = loadPinHash();
+ let vaultLocked = Boolean(pinHash);
+ let mobileMenuOpen = false;
+ let bannerMessage = '';
+
+ function showBanner(msg) {
+ bannerMessage = msg;
+ render();
+ if (msg) {
+ setTimeout(() => {
+ if (bannerMessage === msg) {
+ bannerMessage = '';
+ render();
+ }
+ }, 4200);
+ }
+ }
+
+ function navigate(view) {
+ state.view = view;
+ mobileMenuOpen = false;
+ if (view === 'questionnaire') {
+ state.showSummary = false;
+ }
+ saveSession(state);
+ render();
+ window.scrollTo({ top: 0, behavior: 'smooth' });
+ }
+
+ function setCountry(code) {
+ if (COUNTRIES[code]) {
+ state.country = code;
+ saveSession(state);
+ render();
+ }
+ }
+    prompt: trimmed,
+ country: countryLabel,
+ context: contextText,
+ history: priorMessages,
+ }),
+ });
+
+ const data = await res.json();
+ const answer =
+ data?.reply ||
+ data?.answer ||
+ data?.text ||
+ data?.response ||
+ data?.candidates?.[0]?.content?.parts?.[0]?.text;
+
+ if (answer && String(answer).trim()) {
+ return String(answer).trim();
+ }
+
+ if (data?.error) {
+ return `${generateAiResponse(trimmed)}\n\n(AI server note: ${String(data.error)})`;
+ }
+
+ return generateAiResponse(trimmed);
+ } catch (err) {
+ return generateAiResponse(trimmed);
+ }
+ }
+
+ async function submitChatQuestion(text) {
+ const trimmed = String(text || '').trim();
+ if (!trimmed || isChatSending) return;
+
+ isChatSending = true;
+ state.chatMessages.push({ role: 'user', text: trimmed });
+ saveSession(state);
+ render();
+
+ const reply = await generateAiResponseAsync(trimmed, state.chatMessages.slice(0, -1));
+ isChatSending = false;
+ state.chatMessages.push({ role: 'assistant', text: reply });
+ saveSession(state);
+ render();
+ }
+
+ function esc(str) {
+ return String(str || '')
+ .replace(/&/g, '&amp;')
+ .replace(/</g, '&lt;')
+ .replace(/>/g, '&gt;')
+ .replace(/"/g, '&quot;')
+ .replace(/'/g, '&#039;');
+ }
+
+ function formatLines(text) {
+ return esc(text).replace(/\n/g, '<br />');
+ }
+
+ function renderHeader() {
+ const links = [
+ { id: 'home', label: 'Home' },
+ { id: 'questionnaire', label: 'Know your share' },
+ { id: 'notes', label: 'Private notes' },
+ { id: 'help', label: 'Get help' },
+ ];
+    </div>
+
+ <div class="lg:col-span-5 lg:pl-6 lg:pt-8">
+ <div class="border-l border-roseRule/80 pl-6 sm:pl-8 space-y-8">
+ <div class="pb-7 border-b border-borderWarm/90">
+ <div class="editorial-heading text-[38px] sm:text-[42px] leading-none text-terracotta font-normal">
+ 90+
+ </div>
+ <p class="mt-2.5 text-[14px] leading-snug text-muted max-w-[235px]">
+ countries where laws recognise women’s property rights
+ </p>
+ </div>
+
+ <div>
+ <div class="editorial-heading text-[38px] sm:text-[42px] leading-none text-terracotta font-normal">
+ 01
+ </div>
+ <p class="mt-2.5 text-[14px] leading-snug text-muted max-w-[235px]">
+ calm, private place to begin asking questions
+ </p>
+ </div>
+ </div>
+ </div>
+ </div>
+
+ <div class="mt-14 sm:mt-16 grid grid-cols-1 md:grid-cols-2 gap-4 sm:gap-5">
+ <button
+ type="button"
+ data-action="nav"
+ data-view="notes"
+ class="w-full text-left bg-surface hover:bg-white border border-borderWarm rounded-[6px] px-5 py-4 flex items-center justify-between gap-4 transition-colors group"
+ >
+ <div class="flex items-center gap-3.5">
+ <span class="w-8 h-8 rounded-[4px] bg-cream border border-borderWarm flex items-center justify-center text-terracotta shrink-0">
+ <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+ <path stroke-linecap="round" stroke-linejoin="round" d="M9 12h6m-6 4h6m2 5H7a2 2 0 01-2-2V5a2 2 0 012-2h5.586a1 1 0 01.707.293l5.414 5.414a1 1 0 01.293.707V19a2 2 0 01-2 2z"/>
+ </svg>
+ </span>
+ <div>
+ <span class="block font-semibold text-[14px] text-ink group-hover:text-forest transition-colors">
+ Keep private notes &amp; files
+ </span>
+ <span class="block text-xs text-subtle mt-0.5">
+ Local vault on this device · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}${pinHash ? ' · PIN enabled' : ''}
+ </span>
+ </div>
+ </div>
+ <span class="text-subtle group-hover:text-ink transition-transform group-hover:translate-x-0.5 text-sm" aria-hidden="true">›</span>
+ </button>
+
+ <button
+ type="button"
+ data-action="nav"
+ data-view="help"
+ class="w-full text-left bg-surface hover:bg-white border border-borderWarm rounded-[6px] px-5 py-4 flex items-center justify-between gap-4 transition-colors group"
+ >
+ <div class="flex items-center gap-3.5">
+ <span class="w-8 h-8 rounded-[4px] bg-cream border border-borderWarm flex items-center justify-center text-terracotta shrink-0">
+ <svg class="w-4 h-4" fill="none" stroke="currentColor" stroke-width="1.8" viewBox="0 0 24 24">
+ <path stroke-linecap="round" stroke-linejoin="round" d="M8.228 9c.549-1.165 2.03-2 3.772-2 2.21 0 4 1.343 4 3 0 1.4-1.278 2.575-3.006 2.907-.542.104-.994.54-.994 1.093m0 3h.01M21 12a9 9 0 11-18 0 9 9 0 0118 0z"/>
+ </svg>
+ </span>
+ <div>
+ <span class="block font-semibold text-[14px] text-ink group-hover:text-forest transition-colors">
+ Find free legal help
+ </span>
+ <span class="block text-xs text-subtle mt-0.5">
+ ${countryObj.label} legal aid &amp; Responsible AI chat
+ </span>
+ </div>
+ </div>
+ <span class="text-subtle group-hover:text-ink transition-transform group-hover:translate-x-0.5 text-sm" aria-hidden="true">›</span>
+ </button>
+ </div>
+ </main>
+ `;
+   }
+   
+ return `
+ <main class="flex-1 max-w-5xl w-full mx-auto px-5 sm:px-8 pt-9 sm:pt-12 pb-16 fade-in">
+ <div class="flex flex-wrap items-start justify-between gap-4 pb-6 border-b border-borderWarm">
+ <div>
+ <div class="text-[11px] font-medium tracking-[0.14em] uppercase text-terracotta mb-2">
+ NO ACCOUNT · NO EMAIL · STAYS ON THIS DEVICE
+ </div>
+ <h2 class="editorial-heading text-[34px] sm:text-[42px] leading-[1.12] text-ink font-normal">
+ Private notes &amp; <span class="italic text-forest">documents.</span>
+ </h2>
+ <p class="mt-2 text-sm text-muted max-w-xl">
+ Write notes and attach photos or files locally in this browser. Keep files under 1.5 MB so device storage stays smooth.
+ </p>
+ </div>
+
+ <div class="flex flex-wrap items-center gap-2.5">
+ ${
+ pinHash
+ ? `
+ <button
+ type="button"
+ data-action="lock-vault"
+ class="bg-surface hover:bg-white text-ink border border-borderWarm text-xs font-medium px-3.5 py-2 rounded-[4px] transition-colors"
+ >
+ Lock vault now
+ </button>
+ `
+ : ''
+ }
+ <button
+ type="button"
+ data-action="panic-clear-all"
+ class="bg-terracotta/10 hover:bg-terracotta/20 text-terracotta border border-terracotta/30 text-xs font-medium px-3.5 py-2 rounded-[4px] transition-colors"
+ >
+ Quick Panic Clear
+ </button>
+ </div>
+ </div>
+
+ <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-7 items-start">
+ <div class="lg:col-span-7 space-y-6">
+ <form id="create-note-form" class="bg-surface border border-borderWarm rounded-[6px] p-5 sm:p-6 space-y-4">
+ <div class="text-xs font-semibold uppercase tracking-wider text-muted">
+ New Private Note or Document Entry (Stored Locally)
+ </div>
+
+ <input
+ id="note-title-input"
+ type="text"
+ placeholder="Topic (e.g., Land record photo, Deed draft, Legal aid notes)"
+ class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2.5 text-sm text-ink placeholder:text-subtle focus:outline-none focus:border-sageCta"
+ />
+
+ <textarea
+ id="note-body-input"
+ rows="3"
+ placeholder="Write notes, dates, or reminders (optional if attaching a photo or file)..."
+ class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2.5 text-sm text-ink placeholder:text-subtle focus:outline-none focus:border-sageCta leading-relaxed"
+ ></textarea>
+    </div>
+ `
+ : '';
+
+ root.innerHTML = `
+ ${renderHeader()}
+ ${banner}
+ ${bodyHtml}
+ <footer class="border-t border-borderWarm/80 bg-cream/70 py-5 px-5 sm:px-8 text-xs text-subtle">
+ <div class="max-w-6xl mx-auto flex flex-col sm:flex-row items-start sm:items-center justify-between gap-2">
+ <span>SheOwns · Zero-login property &amp; inheritance literacy for India, Kenya, and Nigeria.</span>
+ <span>Educational information only — not formal legal advice.</span>
+ </div>
+ </footer>
+ `;
+
+ if (state.view === 'help') {
+ const log = document.getElementById('chat-log');
+ if (log) log.scrollTop = log.scrollHeight;
+ }
+ }
+
+ function handleSelectedFile(file, forceImage) {
+ if (!file) return;
+ if (file.size > MAX_ATTACHMENT_BYTES) {
+ showBanner('Please choose a smaller file or photo (under 1.5 MB) so browser storage stays reliable.');
+ return;
+ }
+ const reader = new FileReader();
+ reader.onload = () => {
+ const isImage = Boolean(forceImage || (file.type && file.type.startsWith('image/')));
+ draftAttachment = {
+ name: file.name,
+ type: file.type || 'application/octet-stream',
+ size: file.size,
+ dataUrl: String(reader.result || ''),
+ isImage,
+ };
+ render();
+ };
+ reader.readAsDataURL(file);
+ }
+
+ document.addEventListener('change', (e) => {
+ if (!e.target) return;
+ if (e.target.id === 'add-pic-input') {
+ handleSelectedFile(e.target.files && e.target.files[0], true);
+ } else if (e.target.id === 'add-file-input') {
+ handleSelectedFile(e.target.files && e.target.files[0], false);
+ }
+ });
+
+ document.addEventListener('click', async (e) => {
+ const btn = e.target.closest('[data-action]');
+ if (!btn) return;
+ const action = btn.getAttribute('data-action');
+
+ if (action === 'nav') {
+ const v = btn.getAttribute('data-view');
+ if (v) navigate(v);
+ } else if (action === 'toggle-menu') {
+ mobileMenuOpen = !mobileMenuOpen;
+ render();
+ } else if (action === 'set-country') {
+ setCountry(btn.getAttribute('data-country'));
+ } else if (action === 'pick-option') {
+ const stepId = btn.getAttribute('data-step-id');
+ const val = btn.getAttribute('data-value');
+ if (stepId) {
+ state.answers[stepId] = val;
+ saveSession(state);
+ render();
+ }
+ } else if (action === 'next-step') {
+ if (state.stepIndex < QUESTIONNAIRE_STEPS.length - 1) {
+ state.stepIndex += 1;
+ saveSession(state);
+ render();
+ window.scrollTo({ top: 0, behavior: 'smooth' });
+ } else {
+ state.showSummary = true;
+ saveSession(state);
+ render();
+ window.scrollTo({ top: 0, behavior: 'smooth' });
+ }
+ } else if (action === 'prev-step') {
+ if (state.stepIndex > 0) {
+ state.stepIndex -= 1;
+ saveSession(state);
+ render();
+ } else {
+ navigate('home');
+ }
+ } else if (action === 'back-to-steps') {
+ state.showSummary = false;
+ state.stepIndex = QUESTIONNAIRE_STEPS.length - 1;
+ saveSession(state);
+ render();
+ } else if (action === 'save-summary-note') {
+ const sum = buildSummary();
+ notes.unshift({
+ id: String(Date.now()),
+ title: `Share Summary (${sum.countryLabel})`,
+ body: `${sum.legalContext}\n\n${sum.pressureStep}\n\n${sum.privacyStep}`,
+ date: new Date().toLocaleDateString(),
+ });
+ saveNotes(notes);
+ showBanner('Summary saved to Private Notes on this device.');
+ } else if (action === 'trigger-add-pic') {
+ const inp = document.getElementById('add-pic-input');
+ if (inp) inp.click();
+ } else if (action === 'trigger-add-file') {
+ const inp = document.getElementById('add-file-input');
+ if (inp) inp.click();
+ } else if (action === 'remove-draft-attachment') {
+ draftAttachment = null;
+ render();
+ } else if (action === 'delete-single-note') {
+ const id = btn.getAttribute('data-id');
+ notes = notes.filter((n) => n.id !== id);
+ saveNotes(notes);
+ showBanner('Removed from this device.');
+ } else if (action === 'lock-vault') {
+ if (pinHash) {
+ vaultLocked = true;
+ render();
+ }
+ } else if (action === 'remove-pin') {
+ pinHash = '';
+ vaultLocked = false;
+ savePinHash('');
+ showBanner('PIN lock removed.');
+ } else if (action === 'panic-clear-all') {
+ notes = [];
+ draftAttachment = null;
+ pinHash = '';
+ vaultLocked = false;
+ saveNotes([]);
+ savePinHash('');
+ state.lastTopic = 'general';
+ state.chatMessages = [state.chatMessages[0]];
+ saveSession(state);
+ showBanner('Vault notes, files, PIN, and chat history cleared from this device.');
+ } else if (action === 'add-checklist-note') {
+ const item = btn.getAttribute('data-item') || '';
+ if (item) {
+ notes.unshift({
+ id: String(Date.now()),
+ title: 'Checklist Reminder',
+ body: item,
+ date: new Date().toLocaleDateString(),
+ });
+ saveNotes(notes);
+ showBanner('Checklist item added to Private Notes.');
+ }
+ } else if (action === 'quick-ask') {
+ const prompt = btn.getAttribute('data-prompt') || '';
+ if (prompt.trim()) {
+ await submitChatQuestion(prompt.trim());
+ }
+ } else if (action === 'dismiss-banner') {
+ bannerMessage = '';
+ render();
+ }
+ });
+ 
+ document.addEventListener('submit', async (e) => {
+ if (!e.target) return;
+
+ if (e.target.id === 'create-note-form') {
+ e.preventDefault();
+ const t = document.getElementById('note-title-input');
+ const b = document.getElementById('note-body-input');
+ const title = t ? t.value.trim() : '';
+ const body = b ? b.value.trim() : '';
+ if (!body && !draftAttachment) {
+ showBanner('Write a note or attach a photo/file before saving.');
+ return;
+ }
+
+ const newNote = {
+ id: String(Date.now()),
+ title: title || (draftAttachment ? draftAttachment.name : 'Private Note'),
+ body,
+ attachment: draftAttachment ? { ...draftAttachment } : null,
+ date: new Date().toLocaleDateString(),
+ };
+
+ const updated = [newNote, ...notes];
+ if (!saveNotes(updated)) {
+ showBanner('Browser storage is full. Delete an older note or remove a large attachment first.');
+ return;
+ }
+ notes = updated;
+ draftAttachment = null;
+ render();
+ showBanner('Saved locally on this device.');
+ } else if (e.target.id === 'set-pin-form') {
+ e.preventDefault();
+ const pinInput = document.getElementById('new-pin-input');
+ const pinVal = pinInput ? pinInput.value.trim() : '';
+ if (pinVal.length < 4) {
+ showBanner('Please enter at least 4 digits for your PIN.');
+ return;
+ }
+ pinHash = simpleHash(pinVal);
+ vaultLocked = false;
+ savePinHash(pinHash);
+ render();
+ showBanner('PIN lock enabled for Private Notes on this device.');
+ } else if (e.target.id === 'unlock-vault-form') {
+ e.preventDefault();
+ const input = document.getElementById('unlock-pin-input');
+ const attempt = input ? input.value.trim() : '';
+ if (simpleHash(attempt) === pinHash) {
+ vaultLocked = false;
+ render();
+ showBanner('Private Notes unlocked.');
+ } else {
+ showBanner('Incorrect PIN. Please try again.');
+ }
+ } else if (e.target.id === 'chat-form') {
+ e.preventDefault();
+ const input = document.getElementById('chat-input');
+ const text = input ? input.value.trim() : '';
+ if (!text) return;
+ await submitChatQuestion(text);
+ }
+ });
+
+ render();
+ </script>
+</body>
+</html>
