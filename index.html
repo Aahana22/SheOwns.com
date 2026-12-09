@@ -1824,6 +1824,7 @@ async function generateAiResponseAsync(question, history = []) {
         if (!text) return;
         state.chatMessages.push({ role: 'user', text });
         state.chatMessages.push({ role: 'assistant', text: await generateAiResponseAsync(text, state.chatMessages) });
+        
         saveSession(state);
         render();
       }
