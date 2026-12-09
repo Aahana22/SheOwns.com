@@ -1,0 +1,451 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>SheOwns — Your family’s land. Your right to understand it.</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600&family=Newsreader:ital,opsz,wght@0,6..72,400;0,6..72,500;1,6..72,400&display=swap" rel="stylesheet" />
+  <script src="https://cdn.tailwindcss.com"></script>
+  <script>
+    tailwind.config = {
+      theme: {
+        extend: {
+          colors: {
+            cream: '#F7F5F0',
+            surface: '#FCFBF8',
+            borderWarm: '#E3DFD7',
+            sageCta: '#687C72',
+            sageCtaHover: '#55685E',
+            forest: '#2F4F46',
+            terracotta: '#B85D43',
+            roseRule: '#D9A79C',
+            ink: '#1E2421',
+            muted: '#5D6660',
+            subtle: '#7D8680',
+          },
+          fontFamily: {
+            serif: ['"Newsreader"', 'Georgia', 'serif'],
+            sans: ['"Inter"', '-apple-system', 'sans-serif'],
+          },
+        },
+      },
+    };
+  </script>
+  <style>
+    html, body {
+      background-color: #F7F5F0;
+      color: #1E2421;
+      font-family: 'Inter', -apple-system, sans-serif;
+      overflow-x: hidden;
+    }
+    body::before {
+      content: "";
+      position: fixed;
+      top: -150px;
+      right: -150px;
+      width: 680px;
+      height: 680px;
+      border-radius: 9999px;
+      background: radial-gradient(circle, rgba(164, 179, 134, 0.22) 0%, rgba(164, 179, 134, 0.07) 48%, rgba(247, 245, 240, 0) 72%);
+      pointer-events: none;
+      z-index: 0;
+    }
+    .editorial-heading { font-family: 'Newsreader', Georgia, serif; letter-spacing: -0.02em; }
+  </style>
+</head>
+<body class="min-h-screen flex flex-col relative">
+  <div id="app" class="relative z-10 flex flex-col min-h-screen"></div>
+
+  <script>
+    const WORKER_URL = 'https://sheowns.aahanasb22.workers.dev';
+    const NOTES_KEY = 'sheowns_notes_v1';
+
+    const COUNTRIES = {
+      INDIA: {
+        label: 'India',
+        aid: [
+          { name: 'NALSA', focus: 'Free legal aid & Lok Adalat support', contact: 'Helpline: 15100 · nalsa.gov.in' },
+          { name: 'SEWA', focus: 'Land, housing & working women support', contact: 'sewa.org' },
+        ],
+      },
+      KENYA: {
+        label: 'Kenya',
+        aid: [
+          { name: 'FIDA Kenya', focus: 'Women’s legal aid & succession support', contact: 'fidakenya.org' },
+          { name: 'KELIN', focus: 'Land, housing & widow rights protection', contact: 'kelinkenya.org' },
+        ],
+      },
+      NIGERIA: {
+        label: 'Nigeria',
+        aid: [
+          { name: 'FIDA Nigeria', focus: 'Legal assistance & inheritance advocacy', contact: 'fida.org.ng' },
+          { name: 'WELA', focus: 'Women’s economic & legal advocacy', contact: 'Community legal support networks' },
+        ],
+      },
+    };
+
+    const STEPS = [
+      { id: 'law', q: 'Which religion or personal law applies?', opts: ['Hindu / Sikh / Jain / Buddhist', 'Muslim', 'Christian', 'Parsi', 'Not sure'] },
+      { id: 'role', q: 'What is your family situation?', opts: ['Daughter exploring family property', 'Married woman', 'Widow', 'Separated / divorced', 'General learning'] },
+      { id: 'land', q: 'What type of property is involved?', opts: ['Agricultural land / rural plot', 'Family home / residential plot', 'Shared family land', 'Not sure yet'] },
+      { id: 'pressure', q: 'Are you facing pressure or a dispute?', opts: ['Pressured to sign away my share', 'Excluded from records/talks', 'Active family dispute', 'No dispute right now'] },
+    ];
+
+    const state = {
+      view: 'home',
+      country: 'INDIA',
+      step: 0,
+      showSummary: false,
+      answers: {},
+      chat: [
+        { role: 'assistant', text: 'Welcome to SheOwns Legal Literacy Chat. Ask a question about property rights, signing documents, or free legal aid.' },
+      ],
+      sending: false,
+      banner: '',
+    };
+
+    let notes = [];
+    try {
+      const saved = JSON.parse(localStorage.getItem(NOTES_KEY) || '[]');
+      if (Array.isArray(saved)) notes = saved;
+    } catch (e) {}
+
+    function esc(s) {
+      return String(s || '').replace(/[&<>"']/g, (m) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[m]));
+    }
+
+    function saveNotes() {
+      try { localStorage.setItem(NOTES_KEY, JSON.stringify(notes)); } catch (e) {}
+    }
+
+    function setBanner(msg) {
+      state.banner = msg;
+      render();
+      if (msg) {
+        setTimeout(() => {
+          if (state.banner === msg) {
+            state.banner = '';
+            render();
+          }
+        }, 3500);
+      }
+    }
+
+    async function askWorker(question) {
+      const q = String(question || '').trim();
+      if (!q || state.sending) return;
+      state.sending = true;
+      state.chat.push({ role: 'user', text: q });
+      render();
+
+      let reply = '';
+      try {
+        const res = await fetch(WORKER_URL, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            message: q,
+            prompt: q,
+            country: COUNTRIES[state.country].label,
+            context: JSON.stringify(state.answers),
+          }),
+        });
+        const data = await res.json();
+        reply = data.reply || data.answer || data.text || data.response || data.candidates?.[0]?.content?.parts?.[0]?.text || '';
+      } catch (e) {}
+
+      if (!reply) {
+        reply = `In ${COUNTRIES[state.country].label}, avoid signing any release, relinquishment deed, or NOC without independent advice, and reach out to free legal aid for guidance tailored to your facts.`;
+      }
+
+      state.sending = false;
+      state.chat.push({ role: 'assistant', text: String(reply).trim() });
+      render();
+    }
+
+    function renderHeader() {
+      const nav = [
+        ['home', 'Home'],
+        ['quiz', 'Know your share'],
+        ['notes', 'Private notes'],
+        ['help', 'Get help'],
+      ];
+      return `
+        <header class="w-full border-b border-borderWarm/80 bg-cream/90 sticky top-0 z-30">
+          <div class="max-w-6xl mx-auto px-5 sm:px-8 h-16 flex items-center justify-between">
+            <button type="button" data-nav="home" class="flex items-center gap-2.5 text-left">
+              <span class="w-7 h-7 rounded-full bg-terracotta text-white font-serif italic text-[15px] flex items-center justify-center">S</span>
+              <span class="font-semibold text-[16px] text-ink">SheOwns</span>
+            </button>
+            <nav class="flex items-center gap-4 sm:gap-7 text-[13.5px]">
+              ${nav.map(([id, label]) => `
+                <button type="button" data-nav="${id}" class="py-1 ${state.view === id ? 'text-terracotta font-medium' : 'text-muted hover:text-ink'}">${label}</button>
+              `).join('')}
+            </nav>
+          </div>
+        </header>
+      `;
+    }
+
+    function renderHome() {
+      const c = COUNTRIES[state.country];
+      return `
+        <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 pt-10 sm:pt-16 pb-16">
+          <div class="flex flex-wrap items-center justify-between gap-3 mb-8">
+            <div class="inline-flex items-center gap-1 bg-surface border border-borderWarm rounded-full p-1 text-xs">
+              <span class="pl-2.5 pr-1 text-subtle">Region:</span>
+              ${Object.keys(COUNTRIES).map((k) => `
+                <button type="button" data-country="${k}" class="px-3 py-1 rounded-full ${state.country === k ? 'bg-sageCta text-white font-medium' : 'text-muted hover:text-ink'}">${COUNTRIES[k].label}</button>
+              `).join('')}
+            </div>
+            <span class="text-xs text-subtle">India · Kenya · Nigeria</span>
+          </div>
+
+          <div class="grid grid-cols-1 lg:grid-cols-12 gap-10 items-start">
+            <div class="lg:col-span-7">
+              <div class="text-[11px] font-medium tracking-[0.14em] uppercase text-terracotta mb-4">KNOWLEDGE IS A STARTING POINT</div>
+              <h1 class="editorial-heading text-[44px] sm:text-[60px] leading-[1.05] text-ink font-normal">
+                Your family’s land.<br />
+                <span class="italic text-forest">Your right to understand it.</span>
+              </h1>
+              <p class="mt-6 text-[16px] leading-[1.6] text-muted max-w-xl">
+                SheOwns helps women explore inheritance concepts, understand pressure around property, and connect with free legal aid.
+              </p>
+              <div class="mt-7 flex flex-wrap gap-3">
+                <button type="button" data-nav="quiz" class="bg-sageCta hover:bg-sageCtaHover text-white text-[14px] font-medium px-5 py-3 rounded-[4px]">Know your share →</button>
+                <button type="button" data-nav="help" class="bg-surface hover:bg-white text-ink border border-borderWarm text-[14px] font-medium px-5 py-3 rounded-[4px]">Ask AI &amp; Get help</button>
+              </div>
+              <p class="mt-3.5 text-[12px] text-subtle">No account. No email. Notes stay on this device.</p>
+            </div>
+
+            <div class="lg:col-span-5 lg:pl-6 lg:pt-6">
+              <div class="border-l border-roseRule/80 pl-6 sm:pl-8 space-y-8">
+                <div class="pb-7 border-b border-borderWarm/90">
+                  <div class="editorial-heading text-[40px] leading-none text-terracotta">90+</div>
+                  <p class="mt-2.5 text-[14px] text-muted max-w-[240px]">countries where laws recognise women’s property rights</p>
+                </div>
+                <div>
+                  <div class="editorial-heading text-[40px] leading-none text-terracotta">01</div>
+                  <p class="mt-2.5 text-[14px] text-muted max-w-[240px]">calm, private place to begin asking questions</p>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <div class="mt-14 grid grid-cols-1 md:grid-cols-2 gap-4">
+            <button type="button" data-nav="notes" class="text-left bg-surface hover:bg-white border border-borderWarm rounded-[6px] p-5 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-[14px] text-ink">Keep private notes</div>
+                <div class="text-xs text-subtle mt-0.5">Local storage on this device · ${notes.length} ${notes.length === 1 ? 'note' : 'notes'}</div>
+              </div>
+              <span class="text-subtle">›</span>
+            </button>
+            <button type="button" data-nav="help" class="text-left bg-surface hover:bg-white border border-borderWarm rounded-[6px] p-5 flex items-center justify-between">
+              <div>
+                <div class="font-semibold text-[14px] text-ink">Find free legal help in ${esc(c.label)}</div>
+                <div class="text-xs text-subtle mt-0.5">${esc(c.aid.map((a) => a.name).join(' & '))} + AI chat</div>
+              </div>
+              <span class="text-subtle">›</span>
+            </button>
+          </div>
+        </main>
+      `;
+    }
+
+    function renderQuiz() {
+      if (state.showSummary) {
+        return `
+          <main class="flex-1 max-w-3xl w-full mx-auto px-5 sm:px-8 pt-8 pb-16">
+            <button type="button" data-back-quiz="1" class="text-xs text-muted hover:text-ink mb-6 inline-block">← Back to questions</button>
+            <h2 class="editorial-heading text-3xl sm:text-4xl text-ink">Summary for ${esc(COUNTRIES[state.country].label)}</h2>
+            <p class="mt-2 text-sm text-muted">Educational legal literacy only—not formal legal advice.</p>
+            <div class="mt-6 bg-surface border border-borderWarm rounded-[6px] p-5 space-y-3 text-sm">
+              ${STEPS.map((s) => `<div><span class="text-subtle">${esc(s.q)}</span><div class="font-medium text-ink">${esc(state.answers[s.id] || 'Not answered')}</div></div>`).join('')}
+            </div>
+            <div class="mt-6 flex flex-wrap gap-3">
+              <button type="button" data-save-summary="1" class="bg-sageCta hover:bg-sageCtaHover text-white text-sm font-medium px-4 py-2.5 rounded-[4px]">Save summary to notes</button>
+              <button type="button" data-nav="help" class="bg-surface border border-borderWarm text-ink text-sm font-medium px-4 py-2.5 rounded-[4px]">Go to Legal Help &amp; Chat →</button>
+            </div>
+          </main>
+        `;
+      }
+      const s = STEPS[state.step] || STEPS[0];
+      const picked = state.answers[s.id] || '';
+      return `
+        <main class="flex-1 max-w-3xl w-full mx-auto px-5 sm:px-8 pt-8 pb-16">
+          <div class="flex items-center justify-between text-xs text-subtle mb-6">
+            <button type="button" data-nav="home" class="hover:text-ink">← Home</button>
+            <span>Question ${state.step + 1} of ${STEPS.length}</span>
+          </div>
+          <h2 class="editorial-heading text-3xl sm:text-4xl text-ink">${esc(s.q)}</h2>
+          <div class="mt-6 space-y-2.5">
+            ${s.opts.map((o) => `
+              <button type="button" data-step-id="${esc(s.id)}" data-val="${esc(o)}" class="w-full text-left px-4 py-3.5 rounded-[4px] border text-sm ${picked === o ? 'bg-sageCta/10 border-sageCta font-medium text-ink' : 'bg-surface border-borderWarm text-ink hover:bg-white'}">${esc(o)}</button>
+            `).join('')}
+          </div>
+          <div class="mt-7 flex items-center gap-3">
+            ${state.step > 0 ? `<button type="button" data-prev-step="1" class="bg-surface border border-borderWarm text-ink text-sm px-4 py-2.5 rounded-[4px]">Back</button>` : ''}
+            <button type="button" data-next-step="1" class="bg-sageCta hover:bg-sageCtaHover text-white text-sm font-medium px-5 py-2.5 rounded-[4px]">${state.step === STEPS.length - 1 ? 'See summary →' : 'Continue →'}</button>
+          </div>
+        </main>
+      `;
+    }
+
+    function renderNotes() {
+      return `
+        <main class="flex-1 max-w-3xl w-full mx-auto px-5 sm:px-8 pt-8 pb-16">
+          <h2 class="editorial-heading text-3xl sm:text-4xl text-ink">Private notes</h2>
+          <p class="mt-1 text-sm text-muted">Saved only in this browser on this device.</p>
+          <form id="note-form" class="mt-6 bg-surface border border-borderWarm rounded-[6px] p-5 space-y-3">
+            <input id="note-title" type="text" placeholder="Title (optional)" class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2 text-sm" />
+            <textarea id="note-body" rows="3" placeholder="Write your note here..." class="w-full bg-cream/70 border border-borderWarm rounded-[4px] px-3.5 py-2 text-sm"></textarea>
+            <button type="submit" class="bg-sageCta hover:bg-sageCtaHover text-white text-sm font-medium px-4 py-2 rounded-[4px]">Save note</button>
+          </form>
+          <div class="mt-6 space-y-3">
+            ${notes.length === 0 ? '<div class="bg-surface border border-borderWarm rounded-[6px] p-5 text-sm text-muted">No notes saved yet.</div>' : notes.map((n) => `
+              <div class="bg-surface border border-borderWarm rounded-[6px] p-4 flex items-start justify-between gap-3">
+                <div>
+                  <div class="font-semibold text-sm text-ink">${esc(n.title || 'Note')} <span class="text-xs font-normal text-subtle">· ${esc(n.date || '')}</span></div>
+                  <p class="mt-1 text-sm text-muted whitespace-pre-line">${esc(n.body || '')}</p>
+                </div>
+                <button type="button" data-del-note="${esc(n.id)}" class="text-xs text-terracotta hover:underline">Delete</button>
+              </div>
+            `).join('')}
+          </div>
+        </main>
+      `;
+    }
+
+    function renderHelp() {
+      const c = COUNTRIES[state.country];
+      return `
+        <main class="flex-1 max-w-6xl w-full mx-auto px-5 sm:px-8 pt-8 pb-16">
+          <div class="flex flex-wrap items-center justify-between gap-3 pb-6 border-b border-borderWarm">
+            <div>
+              <h2 class="editorial-heading text-3xl sm:text-4xl text-ink">Get help in ${esc(c.label)}</h2>
+              <p class="text-sm text-muted mt-1">Educational legal literacy only—not formal legal advice.</p>
+            </div>
+            <div class="inline-flex items-center gap-1 bg-surface border border-borderWarm rounded-full p-1 text-xs">
+              ${Object.keys(COUNTRIES).map((k) => `
+                <button type="button" data-country="${k}" class="px-3 py-1 rounded-full ${state.country === k ? 'bg-sageCta text-white font-medium' : 'text-muted hover:text-ink'}">${COUNTRIES[k].label}</button>
+              `).join('')}
+            </div>
+          </div>
+
+          <div class="mt-8 grid grid-cols-1 lg:grid-cols-12 gap-8 items-start">
+            <div class="lg:col-span-5 space-y-3">
+              ${c.aid.map((a) => `
+                <div class="bg-surface border border-borderWarm rounded-[6px] p-4">
+                  <div class="font-semibold text-sm text-ink">${esc(a.name)}</div>
+                  <div class="text-xs text-terracotta mt-0.5">${esc(a.focus)}</div>
+                  <div class="text-xs text-forest font-medium mt-2">${esc(a.contact)}</div>
+                </div>
+              `).join('')}
+            </div>
+
+            <div class="lg:col-span-7 bg-surface border border-borderWarm rounded-[6px] overflow-hidden flex flex-col">
+              <div class="px-4 py-3 border-b border-borderWarm bg-cream/60 text-sm font-semibold text-ink">SheOwns Legal Literacy Chat</div>
+              <div id="chat-box" class="p-4 space-y-3 max-h-[360px] overflow-y-auto">
+                ${state.chat.map((m) => `
+                  <div class="flex ${m.role === 'user' ? 'justify-end' : 'justify-start'}">
+                    <div class="max-w-[88%] rounded-[6px] px-3.5 py-2.5 text-sm whitespace-pre-line ${m.role === 'user' ? 'bg-sageCta text-white' : 'bg-cream border border-borderWarm text-ink'}">${esc(m.text)}</div>
+                  </div>
+                `).join('')}
+                ${state.sending ? '<div class="text-xs text-muted">Thinking...</div>' : ''}
+              </div>
+              <form id="chat-form" class="p-3 border-t border-borderWarm flex gap-2">
+                <input id="chat-input" type="text" required ${state.sending ? 'disabled' : ''} placeholder="Ask a question..." class="flex-1 bg-cream/70 border border-borderWarm rounded-[4px] px-3 py-2 text-sm" />
+                <button type="submit" ${state.sending ? 'disabled' : ''} class="bg-sageCta hover:bg-sageCtaHover text-white text-sm font-medium px-4 py-2 rounded-[4px]">Ask</button>
+              </form>
+            </div>
+          </div>
+        </main>
+      `;
+    }
+
+    function render() {
+      const app = document.getElementById('app');
+      if (!app) return;
+      let page = renderHome();
+      if (state.view === 'quiz') page = renderQuiz();
+      else if (state.view === 'notes') page = renderNotes();
+      else if (state.view === 'help') page = renderHelp();
+
+      app.innerHTML = `
+        ${renderHeader()}
+        ${state.banner ? `<div class="max-w-6xl w-full mx-auto px-5 sm:px-8 pt-4"><div class="bg-forest text-white text-xs sm:text-sm px-4 py-2.5 rounded-[4px]">${esc(state.banner)}</div></div>` : ''}
+        ${page}
+        <footer class="border-t border-borderWarm/80 bg-cream/70 py-5 px-5 sm:px-8 text-xs text-subtle">
+          <div class="max-w-6xl mx-auto flex flex-col sm:flex-row justify-between gap-2">
+            <span>SheOwns · India, Kenya &amp; Nigeria</span>
+            <span>Educational information only — not formal legal advice.</span>
+          </div>
+        </footer>
+      `;
+      const box = document.getElementById('chat-box');
+      if (box) box.scrollTop = box.scrollHeight;
+    }
+
+    document.addEventListener('click', async (e) => {
+      const t = e.target.closest('button');
+      if (!t) return;
+      if (t.dataset.nav) {
+        state.view = t.dataset.nav;
+        state.showSummary = false;
+        render();
+      } else if (t.dataset.country) {
+        state.country = t.dataset.country;
+        render();
+      } else if (t.dataset.stepId) {
+        state.answers[t.dataset.stepId] = t.dataset.val;
+        render();
+      } else if (t.dataset.nextStep) {
+        if (state.step < STEPS.length - 1) state.step += 1;
+        else state.showSummary = true;
+        render();
+      } else if (t.dataset.prevStep) {
+        state.step = Math.max(0, state.step - 1);
+        render();
+      } else if (t.dataset.backQuiz) {
+        state.showSummary = false;
+        render();
+      } else if (t.dataset.saveSummary) {
+        notes.unshift({
+          id: String(Date.now()),
+          title: `Summary (${COUNTRIES[state.country].label})`,
+          body: STEPS.map((s) => `${s.q}: ${state.answers[s.id] || 'Not answered'}`).join('\n'),
+          date: new Date().toLocaleDateString(),
+        });
+        saveNotes();
+        setBanner('Summary saved to Private notes.');
+      } else if (t.dataset.delNote) {
+        notes = notes.filter((n) => n.id !== t.dataset.delNote);
+        saveNotes();
+        setBanner('Note deleted.');
+      }
+    });
+
+    document.addEventListener('submit', async (e) => {
+      e.preventDefault();
+      if (e.target.id === 'note-form') {
+        const title = document.getElementById('note-title')?.value.trim() || '';
+        const body = document.getElementById('note-body')?.value.trim() || '';
+        if (!body) return;
+        notes.unshift({ id: String(Date.now()), title, body, date: new Date().toLocaleDateString() });
+        saveNotes();
+        render();
+        setBanner('Note saved on this device.');
+      } else if (e.target.id === 'chat-form') {
+        const inp = document.getElementById('chat-input');
+        const q = inp?.value.trim() || '';
+        if (!q) return;
+        await askWorker(q);
+      }
+    });
+
+    render();
+  </script>
+</body>
+</html>
